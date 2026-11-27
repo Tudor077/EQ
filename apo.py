@@ -15,7 +15,11 @@ modify rights on it, which is how its own Editor saves.
 
 import math
 import os
+import struct
+import time
 import winreg
+
+import surround
 
 OUR_FILE = "eq-app.txt"
 INCLUDE = f"Include: {OUR_FILE}"
@@ -51,6 +55,24 @@ APO_CLSIDS = ("EACD2258-FCAC-4FF4-B36D-419E924A6D79", "EC1CC9CE-FAED-4822-828A-8
 _RENDER = r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
 _NAME = "{a45c254e-df1c-4efd-8020-67d146a850e0},2"
 _ADAPTER = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6"
+_FORMAT = "{f19f064d-082c-4e27-bc73-6882a1bb8e4c},0"     # PKEY_AudioEngine_DeviceFormat
+
+
+def _parse_format(blob):
+    """(channels, rate) from the WAVEFORMATEX(TENSIBLE) in a property blob.
+
+    Searched for rather than read at a fixed offset: the registry copy may
+    carry a small header in front, and a wrong guess must give None, not a
+    nonsense rate.
+    """
+    if not isinstance(blob, (bytes, bytearray)):
+        return None
+    for off in range(0, min(len(blob) - 16, 32) + 1, 2):
+        tag, ch, rate, _, align, bits = struct.unpack_from("<HHIIHH", blob, off)
+        if tag in (1, 3, 0xFFFE) and 1 <= ch <= 16 and rate in surround.RATES + (32000, 22050, 16000) \
+                and bits in (16, 24, 32) and align == ch * bits // 8:
+            return ch, rate
+    return None
 
 
 def apo_devices():
@@ -61,6 +83,12 @@ def apo_devices():
     That was the first real-world failure: APO on the headphones, sound on
     the speakers, and an EQ that "does nothing".
     """
+    return [d["name"] for d in apo_device_info()]
+
+
+def apo_device_info():
+    """[{name, channels, rate}] of the active outputs APO sits on
+    (channels/rate None when Windows' format blob can't be read)."""
     out = []
     try:
         root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _RENDER, 0,
@@ -80,6 +108,10 @@ def apo_devices():
                     continue
             with winreg.OpenKey(root, dev + r"\Properties") as k:
                 name = f"{winreg.QueryValueEx(k, _NAME)[0]} ({winreg.QueryValueEx(k, _ADAPTER)[0]})"
+                try:
+                    fmt = _parse_format(winreg.QueryValueEx(k, _FORMAT)[0])
+                except OSError:
+                    fmt = None
             found = False
             with winreg.OpenKey(root, dev + r"\FxProperties") as k:
                 j = 0
@@ -91,10 +123,28 @@ def apo_devices():
                     j += 1
                     found = any(c in str(v).upper() for c in APO_CLSIDS)
             if found:
-                out.append(name)
+                out.append({"name": name, "channels": fmt[0] if fmt else None,
+                            "rate": fmt[1] if fmt else None})
         except OSError:
             continue
     return out
+
+
+_rates = (0.0, ())
+
+
+def surround_rates():
+    """Sample rates to write surround IRs for: those of the outputs APO is
+    on, plus 44.1 and 48 kHz (a device can be switched any time; those two
+    cover almost everything). Cached 5 s - the writer asks on every drag."""
+    global _rates
+    if time.monotonic() - _rates[0] > 5:
+        try:
+            found = {d["rate"] for d in apo_device_info() if d["rate"] in surround.RATES}
+        except OSError:
+            found = set()
+        _rates = (time.monotonic(), tuple(sorted(found | {44100, 48000})))
+    return _rates[1]
 
 
 def open_device_selector():
@@ -250,7 +300,13 @@ def render(state):
     fx = state.get("fx", {})
     if fx.get("loudness"):
         lines += loudness_lines(float(state.get("volume_db", 0.0)))
-    lines += crossfeed_lines(float(fx.get("crossfeed", 0)))
+    sur = state.get("surround")
+    if sur and sur.get("rates"):
+        # crossfeed is a rough stand-in for what the HRTFs do properly, so
+        # with surround on it would only count the other ear twice
+        lines += surround.apo_lines(sur["params"], sur["rates"], sur.get("gains", {}))
+    else:
+        lines += crossfeed_lines(float(fx.get("crossfeed", 0)))
     return "\n".join(lines) + "\n"
 
 
@@ -258,11 +314,19 @@ def write(state):
     cdir = config_dir()
     if not cdir:
         return False
+    sur = state.get("surround")
+    if sur:
+        # the IR files first: APO must never be pointed at a file that
+        # isn't there yet
+        state = dict(state, surround=dict(sur, rates=surround_rates()))
+        surround.ensure(cdir, sur["params"], state["surround"]["rates"])
     path = os.path.join(cdir, OUR_FILE)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(render(state))
     os.replace(tmp, path)          # APO never sees half a file
+    if sur:
+        surround.cleanup(cdir, sur["params"])
     return True
 
 

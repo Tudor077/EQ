@@ -25,6 +25,7 @@ class Spectrum:
         self.freqs = F_LO * 2 ** (np.arange(n) / BANDS_PER_OCT)
         self.db = np.full(n, -100.0)
         self.device = ""
+        self.channels = 0              # of the output as Windows mixes it: 2, 6, 8...
         self.error = ""
         self._buf = np.zeros(N_FFT, np.float32)
         self._lock = threading.Lock()
@@ -81,6 +82,7 @@ class Spectrum:
                 rate = int(dev["defaultSampleRate"])
                 ch = int(dev["maxInputChannels"])
                 self.device = dev["name"].replace(" [Loopback]", "")
+                self.channels = ch
                 self._setup_bins(rate)
                 stream = p.open(format=pa.paFloat32, channels=ch, rate=rate, input=True,
                                 input_device_index=dev["index"], frames_per_buffer=1024)

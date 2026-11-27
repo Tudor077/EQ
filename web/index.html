@@ -56,9 +56,21 @@
       <div class="ph"><span class="mono">Effects</span></div>
       <div class="row"><span>Loudness</span><button class="pill" id="loud">Off</button></div>
       <div class="sub">Fuller bass and treble at low volume</div>
-      <div class="row"><span>Crossfeed</span><span class="dot small" id="xfv">0</span></div>
-      <input type="range" id="xf" min="0" max="100" step="1" value="0">
-      <div class="sub">Headphones sound like speakers, not inside your head</div>
+      <div class="row"><span>Surround</span><button class="pill" id="sur">Off</button></div>
+      <div class="sub" id="surinfo">Every channel through a virtual speaker at its real position, via HRTFs measured on a dummy head</div>
+      <div class="surctl" id="surctl" hidden>
+        <div class="row"><span>Room</span><span class="dot small" id="roomv">50</span></div>
+        <input type="range" id="room" min="0" max="100" step="5" value="50">
+        <div class="sub">0 = anechoic; more = reflections and a short tail, sound further from the head</div>
+        <div class="row"><span>Ambience</span><span class="dot small" id="ambv">50</span></div>
+        <input type="range" id="amb" min="0" max="100" step="5" value="50">
+        <div class="sub">Stereo sources: surround decoded from L−R to the rear speakers</div>
+      </div>
+      <div class="xfwrap" id="xfwrap">
+        <div class="row"><span>Crossfeed</span><span class="dot small" id="xfv">0</span></div>
+        <input type="range" id="xf" min="0" max="100" step="1" value="0">
+        <div class="sub" id="xfsub">Headphones sound like speakers, not inside your head</div>
+      </div>
     </div>
 
     <div class="card panel">

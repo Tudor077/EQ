@@ -29,11 +29,13 @@ import time
 from ctypes import wintypes
 
 import apo
+import surround
 
 DIR = os.path.join(os.environ.get("APPDATA", "."), "EQ")
 PATH = os.path.join(DIR, "state.json")
 
 FLAT = {"bands": [], "fx": {"loudness": False, "crossfeed": 0.0}}
+# fx may also hold "surround" (bool), "room" and "ambience" (0..1, default 0.5)
 
 
 def _b(t, f, g=0.0, q=0.707):
@@ -86,7 +88,16 @@ class Engine:
         threading.Thread(target=self._watch_foreground, daemon=True).start()
         threading.Thread(target=self._hotkeys, daemon=True).start()
         threading.Thread(target=self._watch_volume, daemon=True).start()
+        threading.Thread(target=self._warm_surround, daemon=True).start()
         self._dirty_apo.set()
+
+    def _warm_surround(self):
+        """Load the HRTF set in the background (about a second), so turning
+        surround on doesn't stall the first write."""
+        try:
+            surround.headroom(surround.default_params())
+        except Exception as e:
+            self.log(f"surround: HRTF set not loaded: {e}")
 
     # ---- persistence ----
 
@@ -171,10 +182,27 @@ class Engine:
             ae = self.s["autoeq"] if self.s["autoeq_on"] else None
             bands = [b for b in p["bands"] if b.get("on", True)]
             all_bands = (ae["bands"] if ae else []) + bands
-            pre = apo.auto_preamp(all_bands) if self.s["auto_preamp"] else self.s["preamp"]
-            return {"enabled": self.s["enabled"], "preamp": pre, "bands": p["bands"],
-                    "autoeq": ae, "autoeq_on": bool(ae), "fx": p.get("fx", {}),
-                    "volume_db": self.volume_db}
+            auto = self.s["auto_preamp"]
+            pre = apo.auto_preamp(all_bands) if auto else self.s["preamp"]
+            fx = copy.deepcopy(p.get("fx", {}))
+            st = {"enabled": self.s["enabled"], "preamp": pre, "bands": p["bands"],
+                  "autoeq": ae, "autoeq_on": bool(ae), "fx": fx,
+                  "volume_db": self.volume_db, "surround": None}
+        if fx.get("surround"):
+            params = {"room": fx.get("room", 0.5), "ambience": fx.get("ambience", 0.5)}
+            gains = {ch: 1.0 for ch in surround.LAYOUTS}
+            try:
+                hr = surround.headroom(params)          # cached after the first call
+            except Exception as e:
+                self.log(f"surround unavailable: {e}")
+                return st
+            if auto:
+                # the stereo renderer's peak goes into the preamp everyone
+                # sees; a 5.1/7.1 output gets the difference in its own mix
+                st["preamp"] = round(pre - hr[2], 1)
+                gains = {ch: 10 ** (-(hr[ch] - hr[2]) / 20) for ch in hr}
+            st["surround"] = {"params": params, "gains": gains, "headroom": hr}
+        return st
 
     def _writer(self):
         while not self._stop.is_set():

@@ -138,3 +138,7 @@ dialog .btnrow { justify-content: flex-end; }
 .pill.small { padding: 3px 10px; font-size: 12px; }
 .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
 .readout.pre { align-items: flex-start; }
+
+.surctl, .xfwrap { display: flex; flex-direction: column; gap: 10px; }
+.xfwrap.off { opacity: .4; }
+.xfwrap.off input { pointer-events: none; }

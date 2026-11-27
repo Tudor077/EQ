@@ -36,6 +36,7 @@ class Api:
     def state(self):
         st = self._e.snapshot()
         st["device"] = self._s.device
+        st["device_channels"] = self._s.channels
         st["log"] = self._log[-20:]
         return st
 

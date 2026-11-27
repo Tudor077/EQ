@@ -353,6 +353,20 @@ function renderSide() {
   $("loud").classList.toggle("on", !!fxs.loudness); $("loud").textContent = fxs.loudness ? "On" : "Off";
   if (document.activeElement !== $("xf")) $("xf").value = Math.round((fxs.crossfeed || 0) * 100);
   $("xfv").textContent = Math.round((fxs.crossfeed || 0) * 100);
+  const sur = !!fxs.surround, pct = (v) => Math.round((v === undefined ? 0.5 : v) * 100);
+  $("sur").classList.toggle("on", sur); $("sur").textContent = sur ? "On" : "Off";
+  $("surctl").hidden = !sur;
+  if (document.activeElement !== $("room")) $("room").value = pct(fxs.room);
+  if (document.activeElement !== $("amb")) $("amb").value = pct(fxs.ambience);
+  $("roomv").textContent = pct(fxs.room); $("ambv").textContent = pct(fxs.ambience);
+  const ch = S.device_channels;
+  $("surinfo").textContent = !sur ? "Every channel through a virtual speaker at its real position, via HRTFs measured on a dummy head"
+    : ch === 8 ? "7.1 output: all 8 channels rendered, each from its own direction"
+    : ch === 6 ? "5.1 output: all 6 channels rendered, each from its own direction"
+    : ch === 2 ? "Stereo output: two speakers at ±30° in a room, plus surround decoded from the mix. Set the output to 7.1 for discrete channels from games"
+    : "Rendered for stereo, 5.1 and 7.1 outputs";
+  $("xfwrap").classList.toggle("off", sur);
+  $("xfsub").textContent = sur ? "Off while surround is on - the HRTFs already do this, properly" : "Headphones sound like speakers, not inside your head";
   $("aeon").classList.toggle("on", S.autoeq_on); $("aeon").textContent = S.autoeq_on ? "On" : "Off";
   $("aecur").textContent = S.autoeq ? `${S.autoeq.name} · ${S.autoeq.bands.length} filters` : "No correction";
   $("auto").classList.toggle("on", S.auto_switch);
@@ -383,6 +397,14 @@ $("autopre").onclick = () => api.set("auto_preamp", !S.auto_preamp).then(refresh
 $("loud").onclick = () => api.set_fx({ loudness: !(S.current.fx || {}).loudness }).then(refresh);
 $("xf").oninput = () => { $("xfv").textContent = $("xf").value; editingUntil = performance.now() + 1500; };
 $("xf").onchange = () => api.set_fx({ crossfeed: $("xf").value / 100 }).then(refresh);
+$("sur").onclick = () => {
+  const f = S.current.fx || {};
+  api.set_fx({ surround: !f.surround, room: f.room === undefined ? 0.5 : f.room, ambience: f.ambience === undefined ? 0.5 : f.ambience }).then(refresh);
+};
+$("room").oninput = () => { $("roomv").textContent = $("room").value; editingUntil = performance.now() + 1500; };
+$("room").onchange = () => api.set_fx({ room: $("room").value / 100 }).then(refresh);
+$("amb").oninput = () => { $("ambv").textContent = $("amb").value; editingUntil = performance.now() + 1500; };
+$("amb").onchange = () => api.set_fx({ ambience: $("amb").value / 100 }).then(refresh);
 $("aeon").onclick = () => { if (!S.autoeq) return warn("Search for your headphones first"); api.set("autoeq_on", !S.autoeq_on).then(refresh); };
 $("auto").onclick = () => api.set("auto_switch", !S.auto_switch).then(refresh);
 $("base").onchange = (e) => api.set("base", e.target.value).then(refresh);
@@ -464,7 +486,7 @@ function mockApi() {
   const st = {
     enabled: true, auto_preamp: true, preamp: 0, active: "Flat", base: "Flat", auto_switch: true,
     order: ["Flat", "Bass", "Cabin"], rules: { "beamng.drive.x64.exe": "Cabin" }, autoeq: null, autoeq_on: false,
-    foreground: "spotify.exe", device: "Headphones (HyperX Cloud III)",
+    foreground: "spotify.exe", device: "Headphones (HyperX Cloud III)", device_channels: 2,
     presets: {
       Flat: { bands: [], fx: {} },
       Bass: { bands: [{ type: "lowshelf", freq: 90, gain: 6, q: 0.7, on: true }, { type: "bell", freq: 250, gain: -1.5, q: 1, on: true }], fx: {} },

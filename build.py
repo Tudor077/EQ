@@ -42,6 +42,8 @@ def main():
         "--workpath", os.path.join(tmp, "work"), "--specpath", tmp,
         "--distpath", os.path.join(HERE, "dist"),
         "--add-data", f"{web}{os.pathsep}web",
+        # the measured HRTF set for surround (MIT KEMAR, ~1 MB)
+        "--add-data", f"{os.path.join(HERE, 'hrir')}{os.pathsep}hrir", "--hidden-import", "surround",
         "--hidden-import", "pyaudiowpatch", "--hidden-import", "pycaw.pycaw",
         "--hidden-import", "win32gui", "--hidden-import", "win32process", "--hidden-import", "psutil",
         "--hidden-import", "clr_loader", "--hidden-import", "tray", "--hidden-import", "autostart", "--hidden-import", "icon",
