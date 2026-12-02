@@ -69,6 +69,9 @@ DEFAULT = {
     "autoeq": None,
     "autoeq_on": False,
     "drafts": {},
+    # global, not per preset: it belongs to how you listen (headphones, room),
+    # and per-app switching or a discarded draft must not undo it
+    "surround": {"on": False, "room": 0.5, "ambience": 0.5, "distance": 1.8},
 }
 
 
@@ -111,6 +114,15 @@ class Engine:
         s["drafts"] = {k: v for k, v in s.get("drafts", {}).items() if k in s["presets"]}
         for p in list(s["presets"].values()) + list(s["drafts"].values()):
             p["bands"] = sorted(p.get("bands", []), key=lambda b: b["freq"])    # numbered low to high
+        sur = dict(DEFAULT["surround"], **(s.get("surround") or {}))
+        for p in s["presets"].values():               # older versions kept it in a preset
+            fx = p.get("fx", {})
+            if "surround" in fx:
+                if fx["surround"] and not sur["on"]:
+                    sur.update(on=True, room=fx.get("room", 0.5), ambience=fx.get("ambience", 0.5))
+                for k in ("surround", "room", "ambience"):
+                    fx.pop(k, None)
+        s["surround"] = sur
         if s["active"] not in s["presets"]:
             s["active"] = next(iter(s["presets"]), "Flat")
         s["order"] = [n for n in s["order"] if n in s["presets"]] + \
@@ -188,20 +200,25 @@ class Engine:
             st = {"enabled": self.s["enabled"], "preamp": pre, "bands": p["bands"],
                   "autoeq": ae, "autoeq_on": bool(ae), "fx": fx,
                   "volume_db": self.volume_db, "surround": None}
-        if fx.get("surround"):
-            params = {"room": fx.get("room", 0.5), "ambience": fx.get("ambience", 0.5)}
+            sur = dict(self.s["surround"])
+        if sur.get("on"):
+            params = {k: sur[k] for k in ("room", "ambience", "distance")}
             gains = {ch: 1.0 for ch in surround.LAYOUTS}
             try:
-                hr = surround.headroom(params)          # cached after the first call
+                cv = surround.curves(params)            # cached after the first call
             except Exception as e:
                 self.log(f"surround unavailable: {e}")
                 return st
             if auto:
-                # the stereo renderer's peak goes into the preamp everyone
-                # sees; a 5.1/7.1 output gets the difference in its own mix
-                st["preamp"] = round(pre - hr[2], 1)
-                gains = {ch: 10 ** (-(hr[ch] - hr[2]) / 20) for ch in hr}
-            st["surround"] = {"params": params, "gains": gains, "headroom": hr}
+                # EQ and renderer added point by point, not peak + peak: the
+                # two peaks rarely share a frequency, and summing them took
+                # several dB of volume for nothing. The stereo result is the
+                # preamp everyone sees; 5.1/7.1 get the difference in their mix.
+                eq = [apo.response_db(all_bands, f) for f in surround.CURVE_F]
+                peak = {ch: max(0.0, max(e + c for e, c in zip(eq, cv[ch]))) for ch in cv}
+                st["preamp"] = -round(peak[2], 1)
+                gains = {ch: 10 ** (-(peak[ch] - peak[2]) / 20) for ch in peak}
+            st["surround"] = {"params": params, "gains": gains}
         return st
 
     def _writer(self):
@@ -246,6 +263,13 @@ class Engine:
             d = self._draft()
             d["bands"] = sorted(bands, key=lambda b: b["freq"])
             self._drop_if_clean()
+        self._changed()
+
+    def set_surround(self, values):
+        with self.lock:
+            for k, v in values.items():
+                if k in self.s["surround"]:
+                    self.s["surround"][k] = bool(v) if k == "on" else float(v)
         self._changed()
 
     def set_fx(self, fx):

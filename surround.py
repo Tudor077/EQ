@@ -83,13 +83,15 @@ LENGTH = 0.30                     # s of IR when the room is on
 
 
 def default_params():
-    return {"room": 0.5, "ambience": 0.5}
+    return {"room": 0.5, "ambience": 0.5, "distance": RADIUS}
 
 
 def _params(p):
     p = dict(default_params(), **(p or {}))
     return {"room": round(min(max(float(p["room"]), 0.0), 1.0), 2),
-            "ambience": round(min(max(float(p["ambience"]), 0.0), 1.0), 2)}
+            "ambience": round(min(max(float(p["ambience"]), 0.0), 1.0), 2),
+            # speakers must stay inside the room: 2.2 m is as far as the walls allow
+            "distance": round(min(max(float(p["distance"]), 1.0), 2.2), 1)}
 
 
 def key(params):
@@ -277,13 +279,13 @@ def _band_masks(f):
     return [((f >= lo) & (f < hi)).astype(float) for lo, hi, _ in RT60]
 
 
-def _speaker(h, az, rate, room, rng, n):
+def _speaker(h, az, rate, room, rng, n, radius=RADIUS):
     """Binaural IR (n, 2) of one loudspeaker at azimuth `az` in the room."""
     hr = h.at(rate)
     taps = hr.shape[1]
     out = np.zeros((n + taps, 2))
-    src = RADIUS * _unit(az, 0.0)
-    base = RADIUS / SOUND                                    # direct sound at t = 0
+    src = radius * _unit(az, 0.0)
+    base = radius / SOUND                                    # direct sound at t = 0
     by_order = [np.zeros((n + taps, 2)) for _ in range(MAX_ORDER + 1)]
     imgs = _images(src) if room > 0 else [(src, (0, 0, 0))]
     for pos, (kx, ky, kz) in imgs:
@@ -291,7 +293,7 @@ def _speaker(h, az, rate, room, rng, n):
         d = int(round((r / SOUND - base) * rate))
         if d >= n:
             continue
-        g = (RADIUS / r) * REFLECT["x"] ** kx * REFLECT["y"] ** ky * REFLECT["z"] ** kz
+        g = (radius / r) * REFLECT["x"] ** kx * REFLECT["y"] ** ky * REFLECT["z"] ** kz
         order = kx + ky + kz
         if order:
             g *= room
@@ -388,13 +390,13 @@ def system(channels, rate, params):
     spk = {}
     for name, az in LAYOUTS[channels if channels in LAYOUTS else 2]:
         spk[name] = _lfe(rate, n, int(0.0008 * rate)) * 0.7 if az is None else \
-            _speaker(h, az, rate, room, rng, n)
+            _speaker(h, az, rate, room, rng, n, p["distance"])
     if channels == 2:
         amb = 0.6 * p["ambience"]
         L, R = spk["L"], spk["R"]
         if amb > 0:
-            sl = _speaker(h, 110, rate, room, rng, n)
-            sr = _speaker(h, -110, rate, room, rng, n)
+            sl = _speaker(h, 110, rate, room, rng, n, p["distance"])
+            sr = _speaker(h, -110, rate, room, rng, n, p["distance"])
             d1, d2 = _ambience_filter(rate, n, 0.012), _ambience_filter(rate, n, 0.0145)
             rear_l = np.stack([_conv(d1, sl[:, e], n) for e in (0, 1)], -1)
             rear_r = np.stack([_conv(d2, sr[:, e], n) for e in (0, 1)], -1)
@@ -411,6 +413,23 @@ def system(channels, rate, params):
     idx = np.searchsorted(f, fl)
     pw = _smooth_oct(f, (np.abs(mono) ** 2).mean(0), 1 / 3)[idx]
     return sysm / np.sqrt(pw.mean())
+
+
+CURVE_F = 20 * 1000 ** (np.arange(240) / 239)       # the grid apo.auto_preamp uses
+
+
+def peak_curve(sysm, rate):
+    """peak_db's worst case per frequency (dB on CURVE_F), so the auto preamp
+    can add it to the EQ curve point by point instead of adding two peaks
+    that sit at different frequencies - that double count made surround
+    needlessly quiet whenever the EQ had a boost."""
+    nfft = 1 << int(np.ceil(np.log2(2 * sysm.shape[-1])))
+    f = np.fft.rfftfreq(nfft, 1 / rate)
+    H = np.fft.rfft(sysm, nfft, axis=-1)
+    cases = [H[0] + H[1], H[0] - H[1]] + list(H)
+    worst = np.max([np.abs(c).max(0) for c in cases], axis=0)
+    sm = np.sqrt(_smooth_oct(f, worst ** 2, 1 / 3))
+    return 20 * np.log10(np.maximum(sm[np.searchsorted(f, CURVE_F)], 1e-9))
 
 
 def peak_db(sysm, rate):
@@ -482,16 +501,21 @@ _built = set()
 _lock = threading.Lock()
 
 
-def headroom(params):
-    """Peak gain (dB) of the stereo and the multichannel renderer at 48 kHz."""
+def curves(params):
+    """peak_curve of each layout at 48 kHz, cached: {channels: array}."""
     k = key(params)
     with _lock:
         if k in _peaks:
             return _peaks[k]
-    out = {ch: max(0.0, round(peak_db(system(ch, 48000, params), 48000), 1)) for ch in LAYOUTS}
+    out = {ch: peak_curve(system(ch, 48000, params), 48000) for ch in LAYOUTS}
     with _lock:
         _peaks[k] = out
     return out
+
+
+def headroom(params):
+    """Peak gain (dB) of each layout, never below 0."""
+    return {ch: max(0.0, round(float(c.max()), 1)) for ch, c in curves(params).items()}
 
 
 def ensure(config_dir, params, rates):
@@ -537,6 +561,7 @@ def apo_lines(params, rates, gains):
     """The config block. `gains`: channel count -> output factor."""
     folder = SUBDIR
     lines = [f"# surround: binaural, MIT KEMAR HRTF, room {int(_params(params)['room'] * 100)} %,"
+             f" distance {_params(params)['distance']} m,"
              f" ambience {int(_params(params)['ambience'] * 100)} %", "Channel: all"]
     first_rate = True
     for rate in rates:

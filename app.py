@@ -53,6 +53,9 @@ class Api:
     def set_fx(self, fx):
         self._e.set_fx(fx)
 
+    def set_surround(self, values):
+        self._e.set_surround(values)
+
     def set(self, key, value):
         self._e.set(key, value)
 
