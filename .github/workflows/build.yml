@@ -1,0 +1,35 @@
+name: Build EQ.exe
+on:
+  push:
+  workflow_dispatch:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python test_surround.py
+      - run: python build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EQ
+          path: dist/EQ.exe
+      # a published release gets this EQ.exe, plus the APK of the newest
+      # earlier release (Android isn't built here)
+      - if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.event.release.tag_name }}"
+          prev=$(gh release list --limit 20 --json tagName --jq "[.[] | select(.tagName != \"$tag\") | .tagName][0]")
+          gh release download "$prev" --pattern EQ.apk --dir dist || true
+          files="dist/EQ.exe"; [ -f dist/EQ.apk ] && files="$files dist/EQ.apk"
+          gh release upload "$tag" $files --clobber
