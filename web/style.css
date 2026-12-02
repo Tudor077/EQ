@@ -138,3 +138,13 @@ dialog .btnrow { justify-content: flex-end; }
 .pill.small { padding: 3px 10px; font-size: 12px; }
 .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
 .readout.pre { align-items: flex-start; }
+
+/* surround: the 8 channels as they arrive, laid out like the speakers */
+.spk { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.spk div { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.spk i { display: block; width: 100%; height: 38px; background: var(--card2); border-radius: 6px; position: relative; overflow: hidden; }
+.spk i b { position: absolute; left: 0; right: 0; bottom: 0; background: var(--white); transition: height .08s linear; }
+.spk.idle i b { background: #333; }
+.spk span { font: 10px var(--mono); color: var(--mut); letter-spacing: .04em; }
+.spk div.live span { color: var(--white); }
+.pill.wait { border-style: dashed; }

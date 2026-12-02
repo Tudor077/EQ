@@ -250,7 +250,8 @@ def render(state):
     fx = state.get("fx", {})
     if fx.get("loudness"):
         lines += loudness_lines(float(state.get("volume_db", 0.0)))
-    lines += crossfeed_lines(float(fx.get("crossfeed", 0)))
+    if not state.get("surround"):          # the HRIRs already do what crossfeed imitates
+        lines += crossfeed_lines(float(fx.get("crossfeed", 0)))
     return "\n".join(lines) + "\n"
 
 

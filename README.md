@@ -63,6 +63,16 @@ Equalizer APO → Device Selector), and needs a restart after a change there.
   Windows volume goes down - our own, because APO's LoudnessCorrection
   attenuated on top of Windows' volume and all but muted the sound) and Crossfeed (a little of each channel, low-passed and 0.3 ms
   late, into the other ear: headphones stop sounding "inside your head").
+- **Surround · 7.1**: binaural rendering for headphones from real
+  measurements. Games output 7.1 into a virtual 7.1 device; each of the 8
+  channels reaches your ears through the HRTF of a KU 100 dummy head
+  measured from that speaker's direction. *On* makes the 7.1 device the
+  Windows default and plays the result to the headphones you were on; *Off*
+  (or quitting) gives them back. **Space** adds the walls of a treated room,
+  **Reverb** the tail after them. **Pure stereo** leaves left and right
+  exactly as they are and only places centre, sides and backs. Set games to
+  7.1 / home theater. Don't run another 7.1 or spatial-sound virtualizer at
+  the same time: two of them on the same sound double it.
 - **Per app**: with the app in front, *Add* ties it to the current preset; the
   preset switches by itself when that app comes to the front, and goes back to
   *Default* otherwise.
@@ -91,6 +101,7 @@ the output.
 | `apo.py` | the APO config language, plus the filter maths the UI also uses |
 | `tray.py`, `autostart.py`, `icon.py` | tray icon, the Startup shortcut, the icon drawing |
 | `spectrum.py` | WASAPI loopback analyser (pyaudiowpatch) |
+| `surround.py` | the 7.1 -> binaural renderer, run in its own process; `data/` holds the measured HRIRs (CC BY 3.0) |
 | `autoeq.py` | AutoEQ index and profiles, cached in `%APPDATA%\EQ\autoeq` |
 | `web/` | the UI; opened as a plain page it runs on a mock, for working on it without touching the sound |
 

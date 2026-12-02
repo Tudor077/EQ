@@ -348,8 +348,47 @@ function renderTop() {
     p.appendChild(b);
   });
 }
+const SPK = ["FL", "C", "FR", "SL", "SR", "BL", "BR", "LFE"];
+function renderSurround(st) {
+  const sur = S.surround || {}, on = !!sur.on;
+  st = st || S.surround_status || {};
+  $("suron").classList.toggle("on", on && st.running);
+  $("suron").classList.toggle("wait", on && !st.running);
+  $("suron").textContent = on ? (st.running ? "On" : "Starting") : "Off";
+  if (document.activeElement !== $("room")) $("room").value = Math.round((sur.room ?? 1) * 100);
+  if (document.activeElement !== $("rev")) $("rev").value = Math.round((sur.reverb ?? 0.5) * 100);
+  $("roomv").textContent = $("room").value;
+  $("revv").textContent = $("rev").value;
+  $("pure").classList.toggle("on", !!sur.pure);
+  $("pure").textContent = sur.pure ? "On" : "Off";
+  $("room").disabled = $("rev").disabled = !!sur.pure;
+  const box = $("spk");
+  if (!box.children.length) box.innerHTML = SPK.map((c) => `<div data-c="${c}"><i><b></b></i><span>${c}</span></div>`).join("");
+  box.classList.toggle("idle", !st.running);
+  for (const d of box.children) {
+    const db = st.running && st.levels ? st.levels[d.dataset.c] : -100;
+    const h = Math.max(0, Math.min(1, (db + 60) / 60));
+    d.querySelector("b").style.height = (h * 100).toFixed(0) + "%";
+    d.classList.toggle("live", db > -55);
+  }
+  $("surinfo").textContent = on && st.running
+    ? `Into ${st.output} · ${st.latency_ms.toFixed(0)} ms · CPU ${st.cpu.toFixed(0)} %. Games: set audio to 7.1 / home theater.`
+    : "Each game channel through a measured dummy-head HRTF, from the direction of its speaker. Set games to 7.1 / home theater.";
+  $("surerr").textContent = st.error || "";
+  $("xf").disabled = on;
+}
+let surT = null, surSt = null;      // the fast poll's status wins over the 1 s refresh's
+async function pollSurround() {
+  clearTimeout(surT);
+  if (S && S.surround && S.surround.on && api.surround_status) {
+    try { surSt = await api.surround_status(); renderSurround(surSt); } catch (e) {}
+    surT = setTimeout(pollSurround, 80);
+  } else { surSt = null; surT = setTimeout(pollSurround, 500); }
+}
+
 function renderSide() {
   const cur = S.current, fxs = cur.fx || {};
+  renderSurround(surSt);
   $("loud").classList.toggle("on", !!fxs.loudness); $("loud").textContent = fxs.loudness ? "On" : "Off";
   if (document.activeElement !== $("xf")) $("xf").value = Math.round((fxs.crossfeed || 0) * 100);
   $("xfv").textContent = Math.round((fxs.crossfeed || 0) * 100);
@@ -383,6 +422,12 @@ $("autopre").onclick = () => api.set("auto_preamp", !S.auto_preamp).then(refresh
 $("loud").onclick = () => api.set_fx({ loudness: !(S.current.fx || {}).loudness }).then(refresh);
 $("xf").oninput = () => { $("xfv").textContent = $("xf").value; editingUntil = performance.now() + 1500; };
 $("xf").onchange = () => api.set_fx({ crossfeed: $("xf").value / 100 }).then(refresh);
+$("suron").onclick = () => api.set_surround(!(S.surround || {}).on, null, null, null).then(refresh);
+$("pure").onclick = () => api.set_surround(null, null, null, !(S.surround || {}).pure).then(refresh);
+$("room").oninput = () => { $("roomv").textContent = $("room").value; };
+$("room").onchange = () => api.set_surround(null, $("room").value / 100, null, null).then(refresh);
+$("rev").oninput = () => { $("revv").textContent = $("rev").value; };
+$("rev").onchange = () => api.set_surround(null, null, $("rev").value / 100, null).then(refresh);
 $("aeon").onclick = () => { if (!S.autoeq) return warn("Search for your headphones first"); api.set("autoeq_on", !S.autoeq_on).then(refresh); };
 $("auto").onclick = () => api.set("auto_switch", !S.auto_switch).then(refresh);
 $("base").onchange = (e) => api.set("base", e.target.value).then(refresh);
@@ -456,7 +501,7 @@ async function start(a) {
   specF = await api.spectrum_freqs();
   await refresh(); renderBand();
   setInterval(refresh, 1000);
-  pollSpectrum(); loop();
+  pollSpectrum(); pollSurround(); loop();
 }
 
 // ---------------------------------------------------------------- mock (browser only)
@@ -493,6 +538,11 @@ function mockApi() {
     delete: (n) => { delete st.presets[n]; st.order = st.order.filter((x) => x !== n); st.active = st.order[0]; return P(); },
     set_rule: (e, p) => { if (p) st.rules[e] = p; else delete st.rules[e]; return P(); },
     autoeq_search: (q) => P({ ok: true, results: [{ name: "HyperX Cloud III", source: "Rtings on HMS II.3", folder: "x" }] }),
+    set_surround: (on, room, reverb, pure) => { st.surround = st.surround || { on: false, room: 1, reverb: 0.5, pure: false }; if (on !== null) st.surround.on = on; if (room !== null) st.surround.room = room; if (reverb != null) st.surround.reverb = reverb; if (pure != null) st.surround.pure = pure; return P(); },
+    surround_status: () => {
+      const lv = {}; ["FL", "FR", "C", "LFE", "BL", "BR", "SL", "SR"].forEach((c, i) => (lv[c] = -30 + 12 * Math.sin(t * 3 + i)));
+      return P({ running: true, error: "", output: "Headphones", latency_ms: 30, cpu: 4, levels: lv });
+    },
     autoeq_load: () => { st.autoeq = { name: "HyperX Cloud III", bands: [{ type: "lowshelf", freq: 105, gain: 5.3, q: 0.7 }, { type: "bell", freq: 3839, gain: -9.6, q: 0.4 }, { type: "bell", freq: 6000, gain: 4, q: 2 }] }; st.autoeq_on = true; return P({ ok: true }); },
   };
 }

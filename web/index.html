@@ -53,6 +53,20 @@
     </div>
 
     <div class="card panel">
+      <div class="ph"><span class="mono">Surround · 7.1</span><button class="pill" id="suron">Off</button></div>
+      <div class="spk" id="spk"></div>
+      <div class="row"><span>Pure stereo</span><button class="pill" id="pure">Off</button></div>
+      <div class="sub">On: left and right exactly as without surround; only centre, sides and backs get a direction. No room, no effects</div>
+      <div class="row"><span>Space</span><span class="dot small" id="roomv">0</span></div>
+      <input type="range" id="room" min="0" max="200" step="1" value="100">
+      <div class="sub">0 = open space, no walls; more = room reflections</div>
+      <div class="row"><span>Reverb</span><span class="dot small" id="revv">0</span></div>
+      <input type="range" id="rev" min="0" max="100" step="1" value="50">
+      <div class="sub" id="surinfo">Each game channel through a measured dummy-head HRTF, from the direction of its speaker. Set games to 7.1 / home theater.</div>
+      <div class="err" id="surerr"></div>
+    </div>
+
+    <div class="card panel">
       <div class="ph"><span class="mono">Effects</span></div>
       <div class="row"><span>Loudness</span><button class="pill" id="loud">Off</button></div>
       <div class="sub">Fuller bass and treble at low volume</div>

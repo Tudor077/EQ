@@ -94,6 +94,13 @@ class Api:
     def autoeq_clear(self):
         self._e.set_autoeq(None)
 
+    # surround
+    def set_surround(self, on=None, room=None, reverb=None, pure=None):
+        self._e.set_surround(on, room, reverb, pure)
+
+    def surround_status(self):
+        return self._e.sur.snapshot()
+
     # start with Windows
     def autostart_get(self):
         import autostart
@@ -270,9 +277,16 @@ def main():
     _watch(EV_SHOW, show)
     _watch(EV_QUIT, quit_all)
     win.events.closing += on_closing
-    win.events.closed += lambda: (spec.stop(), eng.close(), tray and tray.stop())
     webview.start(debug="--debug" in sys.argv)
+    # here, not in a "closed" handler: the process can end before such a handler
+    # finishes, and eng.close() is what gives the headphones back from surround
+    spec.stop()
+    eng.close()
+    if tray:
+        tray.stop()
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()         # the surround engine runs as a child of EQ.exe
     main()

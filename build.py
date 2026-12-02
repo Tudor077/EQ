@@ -42,6 +42,8 @@ def main():
         "--workpath", os.path.join(tmp, "work"), "--specpath", tmp,
         "--distpath", os.path.join(HERE, "dist"),
         "--add-data", f"{web}{os.pathsep}web",
+        "--add-data", f"{os.path.join(HERE, 'data', 'ku100_circ360.npz')}{os.pathsep}data",
+        "--hidden-import", "surround",
         "--hidden-import", "pyaudiowpatch", "--hidden-import", "pycaw.pycaw",
         "--hidden-import", "win32gui", "--hidden-import", "win32process", "--hidden-import", "psutil",
         "--hidden-import", "clr_loader", "--hidden-import", "tray", "--hidden-import", "autostart", "--hidden-import", "icon",

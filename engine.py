@@ -29,6 +29,7 @@ import time
 from ctypes import wintypes
 
 import apo
+import surround
 
 DIR = os.path.join(os.environ.get("APPDATA", "."), "EQ")
 PATH = os.path.join(DIR, "state.json")
@@ -67,6 +68,8 @@ DEFAULT = {
     "autoeq": None,
     "autoeq_on": False,
     "drafts": {},
+    "surround": {"on": False, "room": 1.0, "reverb": 0.5, "pure": False},
+    "surround_out": None,         # {"id", "name"}: the headphones surround plays to, and goes back to
 }
 
 
@@ -79,6 +82,7 @@ class Engine:
         self.foreground = ""
         self.volume_db = 0.0
         self.listeners = []
+        self.sur = surround.Surround()
         self._dirty_apo = threading.Event()
         self._save_at = None
         self._stop = threading.Event()
@@ -86,7 +90,11 @@ class Engine:
         threading.Thread(target=self._watch_foreground, daemon=True).start()
         threading.Thread(target=self._hotkeys, daemon=True).start()
         threading.Thread(target=self._watch_volume, daemon=True).start()
+        threading.Thread(target=self._keep_forwarder_muted, daemon=True).start()
         self._dirty_apo.set()
+        # off, but left on the 7.1 device (a crash, a kill): give the headphones back
+        threading.Thread(target=self._surround_up if self.s["surround"].get("on") else self._surround_down,
+                         daemon=True).start()
 
     # ---- persistence ----
 
@@ -174,7 +182,7 @@ class Engine:
             pre = apo.auto_preamp(all_bands) if self.s["auto_preamp"] else self.s["preamp"]
             return {"enabled": self.s["enabled"], "preamp": pre, "bands": p["bands"],
                     "autoeq": ae, "autoeq_on": bool(ae), "fx": p.get("fx", {}),
-                    "volume_db": self.volume_db}
+                    "volume_db": self.volume_db, "surround": bool(self.s["surround"].get("on"))}
 
     def _writer(self):
         while not self._stop.is_set():
@@ -211,6 +219,7 @@ class Engine:
         s["current"] = self.current()
         s["dirty"] = self.s["active"] in s["drafts"]
         s["volume_db"] = self.volume_db
+        s["surround_status"] = self.sur.snapshot()
         return s
 
     def set_bands(self, bands):
@@ -475,6 +484,100 @@ class Engine:
                     if i - 1 < len(order):
                         self.activate(order[i - 1])
 
+    # ---- surround ----
+
+    def _sur_cfg(self):
+        return dict(DEFAULT["surround"], **self.s["surround"])
+
+    def set_surround(self, on=None, room=None, reverb=None, pure=None):
+        with self.lock:
+            sur = self.s["surround"]
+            if room is not None:
+                sur["room"] = max(0.0, min(2.0, float(room)))
+            if pure is not None:
+                sur["pure"] = bool(pure)
+            if reverb is not None:
+                sur["reverb"] = max(0.0, min(1.0, float(reverb)))
+            changed = on is not None and bool(on) != bool(sur.get("on"))
+            if on is not None:
+                sur["on"] = bool(on)
+        if changed:
+            if on:
+                self._surround_up()
+            else:
+                self._surround_down()
+        elif room is not None or reverb is not None or pure is not None:
+            self.sur.set_cfg(self._sur_cfg())
+        self._changed()
+
+    @staticmethod
+    def _com():
+        import comtypes
+        try:
+            comtypes.CoInitialize()
+        except OSError:
+            pass                            # already set up in another mode (the window's thread)
+
+    def _forwarder(self, out, mute):
+        """While surround runs, only our copy of the 7.1 device reaches the
+        headphones (see surround.mute_forwarder)."""
+        try:
+            surround.mute_forwarder(out["id"], mute)
+        except Exception as e:
+            self.log(f"surround: 7.1 device stream: {e}")
+
+    def _keep_forwarder_muted(self):
+        """A reset device (sleep, a replug) comes back as a new session, and a
+        new session isn't muted."""
+        self._com()
+        while not self._stop.wait(3):
+            out = self.s.get("surround_out")
+            if out and self.s["surround"].get("on") and self.sur.running():
+                self._forwarder(out, True)
+
+    def _surround_up(self):
+        """Make the 7.1 device the Windows default (so games render 7.1 into it)
+        and start the binaural engine towards the headphones that were default."""
+        self._com()
+        try:
+            dev_id, _ = surround.surround_device()
+            if not dev_id:
+                raise RuntimeError("no 7.1 output found (NGENUITY - 8 Channel Spatial)")
+            cur_id, cur_name = surround.default_output()
+            if cur_id != dev_id:
+                with self.lock:
+                    self.s["surround_out"] = {"id": cur_id, "name": cur_name}
+            out = self.s.get("surround_out")
+            if not out:
+                raise RuntimeError("make your headphones the default output first")
+            surround.set_default_output(dev_id)
+            self.sur.start(self._sur_cfg(), out["name"])
+            self._forwarder(out, True)
+            self.log(f"surround on: 7.1 -> {out['name']}")
+        except Exception as e:
+            self.sur.error = str(e)
+            self.log(f"surround: {e}")
+        self._changed()
+
+    def _surround_down(self):
+        """Stop the engine and give the headphones back to Windows as the default."""
+        self._com()
+        self.sur.stop()
+        out = self.s.get("surround_out")
+        if out:
+            self._forwarder(out, False)
+        try:
+            dev_id, _ = surround.surround_device()
+            if out and surround.default_output()[0] == dev_id:
+                surround.set_default_output(out["id"])
+        except Exception as e:
+            self.log(f"surround: couldn't restore the default output: {e}")
+
     def close(self):
         self._stop.set()
+        try:
+            if self.s["surround"].get("on"):
+                self._surround_down()       # stays "on": the next start brings it back
+        except Exception:
+            pass
         self._save()
