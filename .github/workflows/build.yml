@@ -2,6 +2,8 @@ name: Build EQ.exe
 on:
   push:
   workflow_dispatch:
+  release:
+    types: [published]
 permissions:
   contents: write
 jobs:
@@ -19,14 +21,15 @@ jobs:
         with:
           name: EQ
           path: dist/EQ.exe
-      # a v* tag publishes a release: this EQ.exe, plus the APK of the
-      # newest earlier release (Android isn't built here)
-      - if: startsWith(github.ref, 'refs/tags/v')
+      # a published release gets this EQ.exe, plus the APK of the newest
+      # earlier release (Android isn't built here)
+      - if: github.event_name == 'release'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prev=$(gh release list --limit 20 --json tagName,isDraft --jq '[.[] | select(.isDraft | not) | .tagName][0]')
+          tag="${{ github.event.release.tag_name }}"
+          prev=$(gh release list --limit 20 --json tagName --jq "[.[] | select(.tagName != \"$tag\") | .tagName][0]")
           gh release download "$prev" --pattern EQ.apk --dir dist || true
           files="dist/EQ.exe"; [ -f dist/EQ.apk ] && files="$files dist/EQ.apk"
-          gh release create "$GITHUB_REF_NAME" $files --title "EQ ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md
+          gh release upload "$tag" $files --clobber
